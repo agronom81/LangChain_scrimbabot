@@ -1,38 +1,96 @@
-import { RecursiveCharacterTextSplitter } from 'langchain/text_splitter'
-import { createClient } from '@supabase/supabase-js'
-import { SupabaseVectorStore } from 'langchain/vectorstores/supabase'
-import { OpenAIEmbeddings } from 'langchain/embeddings/openai'
+import {ChatOpenAI} from 'langchain/chat_models/openai'
+//import { ChatOpenAI } from "@langchain/openai"
+import {PromptTemplate} from 'langchain/prompts'
+// import { PromptTemplate } from "@langchain/core/prompts"
+import {StringOutputParser} from 'langchain/schema/output_parser'
+// import { StringOutputParser } from "@langchain/core/output_parsers"
+import {retriever} from '/utils/retrivier'
+import {combineDocuments} from './utils/combineDocuments'
+import {RunnablePassthrough, RunnableSequence} from 'langchain/schema/runnable'
+// import { RunnablePassthrough, RunnableSequence } from "@langchain/core/runnables"
+import {formatConvHistory} from './utils/formatConvHistory'
 
-try {
-    const result = await fetch('scrimba-info.txt')
-    const text = await result.text()
+document.addEventListener('submit', (e) => {
+    e.preventDefault()
+    progressConversation()
+})
 
-    const splitter = new RecursiveCharacterTextSplitter({
-        chunkSize: 500,
-        separators: ['\n\n', '\n', ' ', ''], // default setting '\n\n', '\n', ' ', '',
-        chunkOverlap: 50
+const openAIApiKey = import.meta.env.VITE_OPENAI_API_KEY
+
+const llm = new ChatOpenAI({openAIApiKey})
+
+// A string holding the phrasing of the prompt
+const standaloneQuestionTemplate = `Given some conversation history (if any) and a question, 
+convert the question to a standalone question. 
+conversation history: {conv_history}
+question: {question} 
+standalone question:`
+
+// A prompt created using PromptTemplate and the fromTemplate method
+const standaloneQuestionPrompt = PromptTemplate.fromTemplate(standaloneQuestionTemplate)
+
+const answerTemplate = `You are a helpful and enthusiastic support bot who can answer a given question about Scrimba based on the context provided and the conversation history. Try to find the answer in the context. If the answer is not given in the context, find the answer in the conversation history if possible. If you really don't know the answer, say "I'm sorry, I don't know the answer to that." And direct the questioner to email help@scrimba.com. Don't try to make up an answer. Always speak as if you were chatting to a friend.
+context: {context}
+conversation history: {conv_history}
+question: {question}
+answer:
+`
+const answerPrompt = PromptTemplate.fromTemplate(answerTemplate)
+
+const standaloneQuestionChain = standaloneQuestionPrompt
+    .pipe(llm)
+    .pipe(new StringOutputParser())
+
+const retrieverChain = RunnableSequence.from([
+    prevResult => prevResult.standalone_question,
+    retriever,
+    combineDocuments
+])
+const answerChain = answerPrompt
+    .pipe(llm)
+    .pipe(new StringOutputParser())
+
+
+const chain = RunnableSequence.from([
+    {
+        standalone_question: standaloneQuestionChain,
+        original_input: new RunnablePassthrough()
+    },
+    {
+        context: retrieverChain,
+        question: ({ original_input }) => original_input.question,
+        conv_history: ({ original_input }) => original_input.conv_history
+    },
+    answerChain
+])
+
+const convHistory = []
+
+async function progressConversation() {
+    const userInput = document.getElementById('user-input')
+    const chatbotConversation = document.getElementById('chatbot-conversation-container')
+    const question = userInput.value
+    userInput.value = ''
+
+    // add human message
+    const newHumanSpeechBubble = document.createElement('div')
+    newHumanSpeechBubble.classList.add('speech', 'speech-human')
+    chatbotConversation.appendChild(newHumanSpeechBubble)
+    newHumanSpeechBubble.textContent = question
+    chatbotConversation.scrollTop = chatbotConversation.scrollHeight
+
+    const response = await chain.invoke({
+        question: question,
+        conv_history: formatConvHistory(convHistory)
     })
 
-    const output = await splitter.createDocuments([text])
+    convHistory.push(question)
+    convHistory.push(response)
 
-    const sbApiKey = process.env.SUPABASE_API_KEY
-    const sbUrl = process.env.SUPABASE_URL_LC_CHATBOT
-    const openAIApiKey = process.env.OPENAI_API_KEY
-
-    // const client = createClient(sbUrl, sbApiKey)
-    //
-    // await SupabaseVectorStore.fromDocuments(
-    //     output,
-    //     new OpenAIEmbeddings({openAIApiKey}),
-    //     {
-    //         client,
-    //         tableName: 'documents',
-    //     }
-    // )
-    console.log('=================');
-    console.log({sbApiKey, sbUrl, openAIApiKey  });
-    console.log('=================');
-
-} catch (err) {
-    console.log(err)
+    // add AI message
+    const newAiSpeechBubble = document.createElement('div')
+    newAiSpeechBubble.classList.add('speech', 'speech-ai')
+    chatbotConversation.appendChild(newAiSpeechBubble)
+    newAiSpeechBubble.textContent = response
+    chatbotConversation.scrollTop = chatbotConversation.scrollHeight
 }
