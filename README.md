@@ -1,5 +1,7 @@
 # Scrimba Chatbot
 
+Based on https://scrimba.com/learn-langchainjs-c02t
+
 ## Overview
 This project is a front-end chatbot that helps answer Scrimba-related questions. It leverages LangChain with OpenAI chat models and retrieves relevant snippets from a Supabase vector index so replies stay grounded in the provided content. The UI is powered by Vite with plain HTML and CSS.
 
